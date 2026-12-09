@@ -82,6 +82,8 @@ std::unique_ptr<Pass> createCoralNPURaiseApplyScalePass();
 std::unique_ptr<InterfacePass<mlir::FunctionOpInterface>>
 createCoralNPUMatrixCodegenPass();
 
+std::unique_ptr<Pass> createCoralNPULowerTrackBPass();
+std::unique_ptr<Pass> createCoralNPULowerTrackBPass(bool trackBMatmul);
 }  // namespace mlir::coralnpu_compiler
 
 #endif  // COMPILER_TRANSFORMS_PASSES_H_

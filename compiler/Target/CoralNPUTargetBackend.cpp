@@ -234,6 +234,43 @@ LogicalResult runEmitObjFilePasses(
 
 }  // namespace
 
+namespace {
+// 阶段1：若 variant 内有阶段2 发的 coral_trackb_* call，挂 .a 到 objects
+static void attachTrackBObjectIfNeeded(IREE::HAL::ExecutableVariantOp variantOp) {
+  // By the time this runs the variant is in LLVM dialect, so the calls are
+  // `llvm.call` rather than `func.call`; check both for robustness.
+  bool hasCall = false;
+  variantOp.walk([&](Operation *op) {
+    StringRef callee;
+    if (auto call = dyn_cast<mlir::func::CallOp>(op)) {
+      callee = call.getCallee();
+    } else if (auto call = dyn_cast<mlir::LLVM::CallOp>(op)) {
+      auto symbol = dyn_cast<SymbolRefAttr>(call.getCallableForCallee());
+      if (auto sym = dyn_cast_if_present<FlatSymbolRefAttr>(symbol))
+        callee = sym.getValue();
+    }
+    if (callee.starts_with("coral_trackb_")) {
+      hasCall = true;
+      return mlir::WalkResult::interrupt();
+    }
+    return mlir::WalkResult::advance();
+  });
+  if (!hasCall) return;
+
+  auto *ctx = variantOp.getContext();
+  SmallVector<Attribute> objs;
+  if (auto cur = variantOp.getObjectsAttr()) objs.assign(cur.begin(), cur.end());
+  for (Attribute a : objs)                                  // 幂等
+    if (auto o = dyn_cast<IREE::HAL::ExecutableObjectAttr>(a))
+      if (o.getPath() && o.getPath().getValue().contains("libtrackb")) return;
+
+  auto obj = IREE::HAL::ExecutableObjectAttr::get(
+      ctx, StringAttr::get(ctx, "libtrackb_mock.a"), /*data=*/{});
+  objs.push_back(obj);
+  variantOp.setObjectsAttr(ArrayAttr::get(ctx, objs));
+}
+} // namespace
+
 LogicalResult CoralNPUOptions::validate(MLIRContext *context) const {
   Location loc = context ? UnknownLoc::get(context) : UnknownLoc::get(nullptr);
   if (dtcmSizeKb <= 0) {
@@ -448,12 +485,20 @@ void CoralNPUTargetBackend::buildTranslationPassPipeline(
       hasFeature(config, "+zfbfmin") && hasFeature(config, "+zvfbfmin");
   // After the cache-level (DTCM) tiling, copy the tiles of the operands to
   // DTCM if the DTCM pass asked for it.
-  pipelineOpts.afterCacheTilingHook =
-      [](OpPassManager &funcPassManager,
-         IREE::Codegen::LoweringConfigAttrInterface loweringConfig) {
-        if (!hasPromoteOperands(loweringConfig)) return;
-        funcPassManager.addPass(createCoralNPUPromoteOperandsPass());
-      };
+  pipelineOpts.afterCacheTilingHook = [this](
+      OpPassManager &funcPassManager,
+      IREE::Codegen::LoweringConfigAttrInterface loweringConfig) {
+    if (hasPromoteOperands(loweringConfig))
+      funcPassManager.addPass(createCoralNPUPromoteOperandsPass());
+    if (!options_.enableTrackB) return;
+    // Replace TrackB-eligible ops with ukernel calls only after workgroup
+    // distribution and cache tiling: doing it earlier makes the ukernel
+    // the root op and breaks TilingInterface-based tiling, and the
+    // resulting per-tile ops intentionally carry no lowering config so the
+    // remaining vector-level tiling leaves them untouched.
+    funcPassManager.addPass(mlir::coralnpu_compiler::createCoralNPULowerTrackBPass(
+        options_.enableTrackBMatmul));
+  };
   buildLLVMCPUCodegenPassPipeline(
       passManager.nest<ModuleOp>(), pipelineOpts,
       /*includeLLVMLowering=*/true, [this](OpPassManager &pm) {
@@ -530,6 +575,8 @@ LogicalResult CoralNPUTargetBackend::serializeExecutable(
   LLVM_DEBUG(dbgs() << "CoralNPU SerializeExecutable:\n"
                     << "-----------------------------\n";
              target.print(dbgs()));
+
+  attachTrackBObjectIfNeeded(variantOp);                       // ★ 阶段1
 
   auto libraryName =
       variantOp->getParentOfType<IREE::HAL::ExecutableOp>().getName().str();

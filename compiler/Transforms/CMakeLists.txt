@@ -30,6 +30,7 @@ iree_cc_library(
     "CoralNPUTileSizeSelectionUtils.h"
     "DeviceUtils.h"
     "Passes.h"
+    "CoralNPUTrackBCommon.h"
   TEXTUAL_HDRS
     "compiler/Transforms/Passes.h.inc"
   SRCS
@@ -51,6 +52,7 @@ iree_cc_library(
     "CoralNPUTileSizeSelectionUtils.cpp"
     "DeviceUtils.cpp"
     "Passes.cpp"
+    "CoralNPULowerTrackB.cpp"
   INCLUDES
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
@@ -97,3 +99,14 @@ iree_cc_library(
     MLIRViewLikeInterface
   PUBLIC
 )
+
+####iree_cc_library(
+####  NAME Transforms
+####  HDRS "Passes.h" "CoralNPUTrackBCommon.h"
+####  SRCS "CoralNPUAffinityAnnotation.cpp" "CoralNPUDumpAffinityExecutionProfile.cpp"
+####       "CoralNPULowerTrackB.cpp"
+####  DEPS ::PassesIncGen
+####       MLIRFuncDialect MLIRLinalgDialect MLIRMemRefDialect
+####       MLIRArithDialect MLIRLLVMDialect MLIRIR MLIRPass
+####  PUBLIC
+####)

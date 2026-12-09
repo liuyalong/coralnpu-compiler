@@ -47,7 +47,12 @@ class RegisterAllocationReportCollector;
 struct CoralNPUOptions {
   // CoralNPU specific options:
   int dtcmSizeKb = 32;
-  int stackSizeKb = 4;
+  // TrackB ukernel lowering materializes per-tile intermediates (e.g. the
+  // accumulator feeding a fused relu6) as stack allocations rather than
+  // fusing them away, so it needs more stack than the default codegen. 16 KB
+  // keeps those tiles within the 1 KB-reserved limit while still leaving room
+  // for DTCM tile buffers.
+  int stackSizeKb = 16;
   int dtcmReserveKb = 4;
   int dtcmBuffersPerOperand = 1;
   std::string linkerScriptPath = "";
@@ -61,6 +66,12 @@ struct CoralNPUOptions {
   std::string dumpAffinityProfileFile = "";
   bool linkExecutables = false;
   bool fastMath = true;
+  // Route supported ops to the TrackB kernels. Disable to compile a pure
+  // default-codegen baseline for A/B performance comparisons.
+  bool enableTrackB = true;
+  // Additionally allow the fp32 matmul family. The VME fp32 path is slow, so
+  // this can be turned off independently for A/B comparisons.
+  bool enableTrackBMatmul = true;
 
   // LLVMCPU options:
   std::string targetABI = "ilp32";
@@ -117,9 +128,12 @@ struct CoralNPUOptions {
                     llvm::cl::desc("Number of vector registers (default: 32)"));
     binder.opt<int>(
         "coralnpu-stack-size-kb", stackSizeKb, llvm::cl::cat(category),
-        llvm::cl::desc("Size of the stack in DTCM, in KB (default: 4). The "
+        llvm::cl::desc("Size of the stack in DTCM, in KB (default: 16). The "
                        "stack allocations of a dispatch can use the stack "
-                       "size minus 1 KB."));
+                       "size minus 1 KB. The larger default accommodates the "
+                       "per-tile intermediates produced by TrackB ukernel "
+                       "lowering; it correspondingly reduces the DTCM space "
+                       "available for tile buffers."));
     binder.opt<int>(
         "coralnpu-dtcm-reserve-kb", dtcmReserveKb, llvm::cl::cat(category),
         llvm::cl::desc("DTCM space in KB to keep free for static data "
@@ -183,6 +197,15 @@ struct CoralNPUOptions {
         llvm::cl::desc("Enable fast approximations for tanh, exp, erf, and "
                        "erfc, and reordering of float sums of products of "
                        "<= 16-bit values (default: true)"));
+    binder.opt<bool>(
+        "coralnpu-enable-trackb", enableTrackB, llvm::cl::cat(category),
+        llvm::cl::desc("Route supported ops to the TrackB kernels (default: "
+                       "true). Disable to build a default-codegen baseline."));
+    binder.opt<bool>(
+        "coralnpu-enable-trackb-matmul", enableTrackBMatmul,
+        llvm::cl::cat(category),
+        llvm::cl::desc("Also route fp32 matmul to TrackB (default: true). The "
+                       "VME fp32 path is slow; disable for A/B tests."));
   }
 
   LogicalResult validate(MLIRContext *context = nullptr) const;

@@ -315,5 +315,14 @@ def CoralNPUMatrixCodegen : InterfacePass<"coralnpu-matrix-codegen", "mlir::Func
   ];
 }
 
+def CoralNPULowerTrackB : Pass<"coralnpu-lower-trackb", "mlir::func::FuncOp"> {
+  let summary =
+      "Stage2: lower ops selected by the TrackB benefit map to Track B calls.";
+  let constructor = "mlir::coralnpu_compiler::createCoralNPULowerTrackBPass()";
+  let dependentDialects = ["mlir::func::FuncDialect","mlir::memref::MemRefDialect",
+    "mlir::arith::ArithDialect","mlir::linalg::LinalgDialect","mlir::LLVM::LLVMDialect",
+    "mlir::iree_compiler::IREE::Codegen::IREECodegenDialect"];
+}
+
 #endif // IREE_CORALNPU_PASSES
 
